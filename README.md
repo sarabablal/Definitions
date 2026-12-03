@@ -81,11 +81,8 @@ Python, Requests, BeautifulSoup, Streamlit.
 
 I wrote the main script with the Python I learned in the IBM course *Python for Data Science and AI*. I used Claude (by Anthropic) to help with the project organization, the Streamlit interface, and adding more dictionaries.
 
-## Ideas for later
-
-- Add more free dictionaries
-- Add synonyms and etymology
-- Read words from a `.txt` file
+## Try it here
+https://definitions.streamlit.app/
 
 ---
 
