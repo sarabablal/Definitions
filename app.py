@@ -1,4 +1,3 @@
-
 """
 Petite interface Streamlit pour definitions.py
 Lancer avec :  streamlit run app.py
@@ -15,7 +14,10 @@ from definitions import traiter, SOURCES
 
 st.set_page_config(page_title="Définitions FR → FR", page_icon="📖")
 st.title("Définitions français → français")
-st.write(f"Cherche dans {len(SOURCES)} dictionnaires et garde la meilleure définition.")
+st.write(
+    f"Cherche dans {len(SOURCES)} dictionnaires. Chaque source est affichée "
+    "avec son lien exact et ses définitions ; la meilleure est marquée ★."
+)
 
 
 # 1) Saisie des mots
@@ -37,19 +39,17 @@ if lancer:
             sortie.append(res)
 
             st.subheader(mot)
-            if not res["source"]:
-                st.error("Aucune définition trouvée.")
+            if not res["resultats"]:
+                st.error("Aucune définition trouvée dans les sources.")
                 continue
 
-            st.caption(f"Source : {res['source']}")
-            st.markdown(f"[{res['url']}]({res['url']})")
-            for i, d in enumerate(res["definitions"], 1):
-                st.write(f"{i}. {d}")
-
-            # Voir ce que chaque dictionnaire a trouvé
-            with st.expander("Voir toutes les sources"):
-                for nom, r in res["toutes_les_sources"].items():
-                    st.write(f"**{nom}** : {len(r['definitions'])} définition(s)")
+            for i, r in enumerate(res["resultats"]):
+                titre = f"★ {r['source']} (meilleure)" if i == 0 else r["source"]
+                titre += f" : {len(r['definitions'])} définition(s)"
+                with st.expander(titre, expanded=(i == 0)):
+                    st.markdown(f"**Lien :** [{r['url']}]({r['url']})")
+                    for n, d in enumerate(r["definitions"], 1):
+                        st.write(f"{n}. {d}")
 
         # 3) Téléchargement
         st.divider()
@@ -61,11 +61,19 @@ if lancer:
             mime="application/json",
         )
 
+        # CSV : une ligne par (mot, source) -> chaque lien avec SES définitions
         tampon = io.StringIO()
         w = csv.writer(tampon)
-        w.writerow(["mot", "source", "url", "definitions"])
-        for r in sortie:
-            w.writerow([r["mot"], r["source"], r["url"], " | ".join(r["definitions"])])
+        w.writerow(["mot", "meilleure", "source", "lien", "definitions"])
+        for res in sortie:
+            for i, r in enumerate(res["resultats"]):
+                w.writerow([
+                    res["mot"],
+                    "oui" if i == 0 else "",
+                    r["source"],
+                    r["url"],
+                    " | ".join(r["definitions"]),
+                ])
         st.download_button(
             "Télécharger en CSV",
             tampon.getvalue().encode("utf-8-sig"),
