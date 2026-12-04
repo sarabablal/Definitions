@@ -153,6 +153,19 @@ def traiter(mot):
 
 
 # 3) Affichage
+def diagnostic(mot):
+    """Renvoie le code HTTP de chaque site (pour comprendre les blocages)."""
+    out = {}
+    for nom, (modele, _) in SITES.items():
+        url = modele.format(quote(mot))
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=15)
+            out[nom] = f"{r.status_code} → {r.url}"
+        except Exception as e:
+            out[nom] = f"erreur : {e}"
+    return out
+
+
 def lire_mots():
     print("Entre tes mots (séparés par des virgules). Ligne vide pour lancer :")
     mots = []
