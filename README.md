@@ -4,6 +4,8 @@ A simple tool that helps students find French definitions for any word.
 
 Type a word, and the tool looks it up in 10 free French dictionaries, keeps the best definition, and tells you where it came from. All definitions are French → French.
 
+As well, happy to help my classmates in their work by that ;)
+
 ## Why I made this
 
 This started as a project for my French class. Our teacher asked us to make a French dictionary this semester, and I was too lazy to search for every word by hand. Every dictionary also gives something a little different, and opening them one by one takes time.
