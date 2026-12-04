@@ -42,10 +42,25 @@ def page_du_bon_mot(mot, url_finale):
     return sans_accents(mot) in sans_accents(unquote(url_finale))
 
 
+def redirection_suspecte(url_demandee, url_finale):
+    """Vrai si le site nous a envoyés vers une page de recherche/résultats
+    alors qu'on avait demandé une page de définition."""
+    mots_cles = ("resultats", "recherche", "search")
+    demandee = unquote(url_demandee).lower()
+    finale = unquote(url_finale).lower()
+    return any(k in finale and k not in demandee for k in mots_cles)
+
+
+def est_definition(d):
+    """Une vraie définition est une phrase, pas un mot ou deux."""
+    return len(d.split()) >= 3
+
+
 def extraire(soup, selecteurs):
     for sel in selecteurs:
         defs = [nettoyer(s.get_text(" ")) for s in soup.select(sel)]
-        defs = [d for d in defs if d]
+        defs = [d for d in defs if est_definition(d)]
+        defs = list(dict.fromkeys(defs))  # enlève les doublons, garde l'ordre
         if defs:
             return defs
     return []
@@ -74,7 +89,9 @@ def scraper_classique(nom, mot):
     modele, selecteurs = SITES[nom]
     url = modele.format(quote(mot))
     soup, url_finale = get_page(url)
-    if not soup or not page_du_bon_mot(mot, url_finale):
+    if (not soup
+            or not page_du_bon_mot(mot, url_finale)
+            or redirection_suspecte(url, url_finale)):
         return url_finale, []
     return url_finale, extraire(soup, selecteurs)
 
@@ -98,9 +115,9 @@ def wiktionnaire(mot):
             for sub in li.find_all(["ul", "dl"]):
                 sub.decompose()
             d = nettoyer(li.get_text(" "))
-            if d:
+            if est_definition(d):
                 defs.append(d)
-    return url, defs
+    return url, list(dict.fromkeys(defs))
 
 
 SOURCES = ["Larousse", "Le Robert", "CNRTL", "Wiktionnaire", "Reverso",
