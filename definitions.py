@@ -1,43 +1,48 @@
-
 """
-Cherche la définition de chaque mot dans 10 dictionnaires français,
-garde la meilleure (ou au hasard si égalité) et enregistre la source.
-
+Cherche la définition de chaque mot dans 10 dictionnaires français.
+Pour CHAQUE source : on affiche son lien exact + les définitions trouvées dans ce lien.
+La meilleure source (ou au hasard si égalité) est marquée ★.
 """
 
 import csv
 import json
 import random
 import time
-from urllib.parse import quote
+import unicodedata
+from urllib.parse import quote, unquote
 
 import requests
 from bs4 import BeautifulSoup
 
-
-# 1) Liste des mots (modifie ici ou lis-les depuis un fichier .txt)
-
-
-
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) definitions-fr/1.0 (usage personnel/etude)"
 }
-DELAI = 1.5  # secondes entre deux requêtes (politesse envers les sites)
+DELAI = 1.5
 
 
-def get_soup(url):
-    r = requests.get(url, headers=HEADERS, timeout=15)
-    if r.status_code != 200:
-        return None
-    return BeautifulSoup(r.text, "html.parser")
+def sans_accents(s):
+    s = unicodedata.normalize("NFD", s.lower())
+    return "".join(c for c in s if unicodedata.category(c) != "Mn")
 
 
 def nettoyer(texte):
     return " ".join(texte.split()).strip()
 
 
+def get_page(url):
+    """Renvoie (soup, url_finale). url_finale = l'URL réelle après redirections."""
+    r = requests.get(url, headers=HEADERS, timeout=15, allow_redirects=True)
+    if r.status_code != 200:
+        return None, url
+    return BeautifulSoup(r.text, "html.parser"), r.url
+
+
+def page_du_bon_mot(mot, url_finale):
+    """Évite les redirections vers l'accueil / un autre mot."""
+    return sans_accents(mot) in sans_accents(unquote(url_finale))
+
+
 def extraire(soup, selecteurs):
-    """Essaie les sélecteurs un par un et garde le premier qui donne des résultats."""
     for sel in selecteurs:
         defs = [nettoyer(s.get_text(" ")) for s in soup.select(sel)]
         defs = [d for d in defs if d]
@@ -46,42 +51,35 @@ def extraire(soup, selecteurs):
     return []
 
 
+# 1) Sites "classiques" : (modèle d'URL, sélecteurs CSS)
+SITES = {
+    "Larousse": ("https://www.larousse.fr/dictionnaires/francais/{}", ["li.DivisionDefinition"]),
+    "Le Robert": ("https://dictionnaire.lerobert.com/definition/{}", ["span.d_dfn", "[class*=dfn]"]),
+    "CNRTL": ("https://www.cnrtl.fr/definition/{}", ["span.tlf_cdefinition"]),
+    "Reverso": ("https://dictionnaire.reverso.net/francais-definition/{}",
+                ["div.definition", "[class*=definition] li", "li.def"]),
+    "Linternaute": ("https://www.linternaute.fr/dictionnaire/fr/definition/{}/",
+                    ["div.dico_definition li", "div.dico_definition", "[class*=definition] li"]),
+    "Le Dictionnaire": ("https://www.le-dictionnaire.com/definition/{}",
+                        ["div#definition li", "div.defbox li", "[class*=def] li"]),
+    "Littré": ("https://www.littre.org/definition/{}",
+               ["div#definition li", "div.definition li", "[class*=def] li"]),
+    "Usito": ("https://usito.usherbrooke.ca/définitions/{}", ["span.def", "[class*=def]"]),
+    "FranceTerme": ("https://www.culture.fr/franceterme/recherche?term={}",
+                    ["[class*=definition]", "div.def"]),
+}
 
 
-# 2) Un scraper par site : chacun renvoie (url, [définitions mot à mot])
-
-
-def larousse(mot):
-    url = f"https://www.larousse.fr/dictionnaires/francais/{quote(mot)}"
-    soup = get_soup(url)
-    if not soup:
-        return url, []
-    defs = [nettoyer(li.get_text(" ")) for li in soup.select("li.DivisionDefinition")]
-    return url, [d for d in defs if d]
-
-
-def robert(mot):
-    url = f"https://dictionnaire.lerobert.com/definition/{quote(mot)}"
-    soup = get_soup(url)
-    if not soup:
-        return url, []
-    defs = [nettoyer(s.get_text(" ")) for s in soup.select("span.d_dfn")]
-    if not defs:  # sélecteur de secours
-        defs = [nettoyer(s.get_text(" ")) for s in soup.select("[class*=dfn]")]
-    return url, [d for d in defs if d]
-
-
-def cnrtl(mot):
-    url = f"https://www.cnrtl.fr/definition/{quote(mot)}"
-    soup = get_soup(url)
-    if not soup:
-        return url, []
-    defs = [nettoyer(s.get_text(" ")) for s in soup.select("span.tlf_cdefinition")]
-    return url, [d for d in defs if d]
+def scraper_classique(nom, mot):
+    modele, selecteurs = SITES[nom]
+    url = modele.format(quote(mot))
+    soup, url_finale = get_page(url)
+    if not soup or not page_du_bon_mot(mot, url_finale):
+        return url_finale, []
+    return url_finale, extraire(soup, selecteurs)
 
 
 def wiktionnaire(mot):
-    # On passe par l'API officielle : plus stable que le scraping HTML
     url = f"https://fr.wiktionary.org/wiki/{quote(mot)}"
     r = requests.get(
         "https://fr.wiktionary.org/w/api.php",
@@ -91,12 +89,13 @@ def wiktionnaire(mot):
     )
     if r.status_code != 200 or "parse" not in r.json():
         return url, []
-    soup = BeautifulSoup(r.json()["parse"]["text"]["*"], "html.parser")
+    data = r.json()["parse"]
+    url = f"https://fr.wiktionary.org/wiki/{quote(data['title'].replace(' ', '_'))}"
+    soup = BeautifulSoup(data["text"]["*"], "html.parser")
     defs = []
-    # Les définitions sont les <li> directs des <ol> qui suivent les titres de nature
     for ol in soup.select("ol"):
         for li in ol.find_all("li", recursive=False):
-            for sub in li.find_all(["ul", "dl"]):  # on retire exemples/citations
+            for sub in li.find_all(["ul", "dl"]):
                 sub.decompose()
             d = nettoyer(li.get_text(" "))
             if d:
@@ -104,114 +103,40 @@ def wiktionnaire(mot):
     return url, defs
 
 
-def reverso(mot):
-    url = f"https://dictionnaire.reverso.net/francais-definition/{quote(mot)}"
-    soup = get_soup(url)
-    if not soup:
-        return url, []
-    return url, extraire(soup, ["div.definition", "[class*=definition] li", "li.def"])
+SOURCES = ["Larousse", "Le Robert", "CNRTL", "Wiktionnaire", "Reverso",
+           "Linternaute", "Le Dictionnaire", "Littré", "Usito", "FranceTerme"]
 
 
-def linternaute(mot):
-    url = f"https://www.linternaute.fr/dictionnaire/fr/definition/{quote(mot)}/"
-    soup = get_soup(url)
-    if not soup:
-        return url, []
-    return url, extraire(soup, ["div.dico_definition li", "div.dico_definition", "[class*=definition] li"])
+def chercher(nom, mot):
+    if nom == "Wiktionnaire":
+        return wiktionnaire(mot)
+    return scraper_classique(nom, mot)
 
 
-def le_dictionnaire(mot):
-    url = f"https://www.le-dictionnaire.com/definition/{quote(mot)}"
-    soup = get_soup(url)
-    if not soup:
-        return url, []
-    return url, extraire(soup, ["div#definition li", "div.defbox li", "[class*=def] li"])
-
-
-def littre(mot):
-    url = f"https://www.littre.org/definition/{quote(mot)}"
-    soup = get_soup(url)
-    if not soup:
-        return url, []
-    return url, extraire(soup, ["div#definition li", "div.definition li", "[class*=def] li"])
-
-
-def usito(mot):
-    url = f"https://usito.usherbrooke.ca/définitions/{quote(mot)}"
-    soup = get_soup(url)
-    if not soup:
-        return url, []
-    return url, extraire(soup, ["span.def", "[class*=def]"])
-
-
-def franceterme(mot):
-    url = f"https://www.culture.fr/franceterme/recherche?term={quote(mot)}"
-    soup = get_soup(url)
-    if not soup:
-        return url, []
-    return url, extraire(soup, ["[class*=definition]", "div.def"])
-
-
-SOURCES = {
-    "Larousse": larousse,
-    "Le Robert": robert,
-    "CNRTL": cnrtl,
-    "Wiktionnaire": wiktionnaire,
-    "Reverso": reverso,
-    "Linternaute": linternaute,
-    "Le Dictionnaire": le_dictionnaire,
-    "Littré": littre,
-    "Usito": usito,
-    "FranceTerme": franceterme,
-}
-
-
-
-# 3) Choix de la meilleure source
-#    score = (nb de définitions, longueur totale)  -> égalité = au hasard
-
-
+# 2) Score
 def score(defs):
     return (len(defs), sum(len(d) for d in defs))
 
 
-def meilleure_source(resultats):
-    valides = {nom: r for nom, r in resultats.items() if r["definitions"]}
-    if not valides:
-        return None
-    best = max(score(r["definitions"]) for r in valides.values())
-    ex_aequo = [nom for nom, r in valides.items() if score(r["definitions"]) == best]
-    return random.choice(ex_aequo)  # random seulement s'il y a égalité
-
-
 def traiter(mot):
-    resultats = {}
-    for nom, fonction in SOURCES.items():
+    trouves = []
+    for nom in SOURCES:
         try:
-            url, defs = fonction(mot)
-        except Exception as e:  # un site en panne ne bloque pas les autres
+            url, defs = chercher(nom, mot)
+        except Exception as e:
             print(f"  ! {nom} a échoué pour « {mot} » : {e}")
             url, defs = "", []
-        resultats[nom] = {"url": url, "definitions": defs}
+        if defs:
+            trouves.append({"source": nom, "url": url, "definitions": defs})
         time.sleep(DELAI)
 
-    choix = meilleure_source(resultats)
-    return {
-        "mot": mot,
-        "source": choix,
-        "url": resultats[choix]["url"] if choix else "",
-        "definitions": resultats[choix]["definitions"] if choix else [],
-        "toutes_les_sources": resultats,
-    }
+    random.shuffle(trouves)                       # égalité -> ordre aléatoire
+    trouves.sort(key=lambda r: score(r["definitions"]), reverse=True)
+    return {"mot": mot, "resultats": trouves}     # trouves[0] = meilleure
 
 
-
-
-# 4) Sauvegarde : JSON (complet) + CSV (lisible dans Excel)
-
-
+# 3) Affichage
 def lire_mots():
-    """Tape les mots séparés par des virgules (ou un par ligne). Ligne vide = fin."""
     print("Entre tes mots (séparés par des virgules). Ligne vide pour lancer :")
     mots = []
     while True:
@@ -224,16 +149,18 @@ def lire_mots():
 
 def afficher(res):
     print("\n" + "=" * 70)
-    print(f"MOT     : {res['mot']}")
-    if not res["source"]:
+    print(f"MOT : {res['mot']}")
+    if not res["resultats"]:
         print("Aucune définition trouvée dans les 10 sources.")
         return
-    print(f"SOURCE  : {res['source']}")
-    print(f"URL     : {res['url']}")
-    print(f"NB DEF. : {len(res['definitions'])}")
-    print("-" * 70)
-    for i, d in enumerate(res["definitions"], 1):
-        print(f"{i}. {d}")  # définition complète, telle quelle, sans coupure
+    for i, r in enumerate(res["resultats"]):
+        marque = " ★ MEILLEURE" if i == 0 else ""
+        print("\n" + "-" * 70)
+        print(f"SOURCE  : {r['source']}{marque}")
+        print(f"LIEN    : {r['url']}")
+        print(f"NB DEF. : {len(r['definitions'])}")
+        for n, d in enumerate(r["definitions"], 1):
+            print(f"  {n}. {d}")
 
 
 def main():
@@ -252,11 +179,14 @@ def main():
     with open("definitions.json", "w", encoding="utf-8") as f:
         json.dump(sortie, f, ensure_ascii=False, indent=2)
 
+    # CSV : une ligne par (mot, source) -> chaque lien avec SES définitions
     with open("definitions.csv", "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["mot", "source", "url", "definitions"])
-        for r in sortie:
-            w.writerow([r["mot"], r["source"], r["url"], " | ".join(r["definitions"])])
+        w.writerow(["mot", "meilleure", "source", "lien", "definitions"])
+        for res in sortie:
+            for i, r in enumerate(res["resultats"]):
+                w.writerow([res["mot"], "oui" if i == 0 else "", r["source"],
+                            r["url"], " | ".join(r["definitions"])])
 
     print("\nTerminé : definitions.json et definitions.csv créés.")
 
