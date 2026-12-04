@@ -9,7 +9,7 @@ import json
 
 import streamlit as st
 
-from definitions import traiter, SOURCES
+from definitions import traiter, SOURCES, diagnostic
 
 
 st.set_page_config(page_title="Définitions FR → FR", page_icon="📖")
@@ -80,3 +80,12 @@ if lancer:
             file_name="definitions.csv",
             mime="text/csv",
         )
+
+
+# 4) Mode diagnostic (pour voir quels sites bloquent l'app)
+st.divider()
+if st.checkbox("Mode diagnostic"):
+    mot_test = st.text_input("Mot à tester", "discipline")
+    if st.button("Tester les sites"):
+        for nom, etat in diagnostic(mot_test).items():
+            st.write(f"**{nom}** : {etat}")
